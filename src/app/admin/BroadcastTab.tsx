@@ -5,6 +5,7 @@ import { Loader2, MessageSquare, Mail, Users, ListChecks, Send, Clock, CheckCirc
 import WhatsAppAutomationsPanel from "./WhatsAppAutomationsPanel";
 import { uploadAdminFile } from "@/lib/admin-upload";
 
+import { WA_TOOLS } from "@/lib/wa-tools";
 type Channel = "whatsapp" | "email";
 type TargetMode = "audience" | "recipients";
 type Audience = "all" | "verified" | "unverified" | "never_attended" | "verified_no_show";
@@ -81,7 +82,7 @@ function parseRecipients(text: string, channel: Channel): { phone?: string; emai
 }
 
 export default function BroadcastTab() {
-  const [channel, setChannel] = useState<Channel>("whatsapp");
+  const [channel, setChannel] = useState<Channel>(WA_TOOLS ? "whatsapp" : "email");
   const [targetMode, setTargetMode] = useState<TargetMode>("audience");
   const [audience, setAudience] = useState<Audience>("verified");
   // 'all_sessions' reaches everyone who ever registered — for promoting a new
@@ -299,14 +300,16 @@ export default function BroadcastTab() {
     <div className="max-w-3xl space-y-5">
       <div>
         <h2 className="text-xl font-extrabold text-[#003368]">Broadcast</h2>
-        <p className="text-sm text-slate-500">Send a WhatsApp or Email blast in a few clicks. Pick a channel, choose who gets it, write the message, and send.</p>
+        <p className="text-sm text-slate-500">{WA_TOOLS
+          ? "Send a WhatsApp or Email blast in a few clicks. Pick a channel, choose who gets it, write the message, and send."
+          : "Send an email blast in a few clicks: choose who gets it, write the message, and send. WhatsApp campaigns run from Mindbird."}</p>
       </div>
 
       {/* Step 1 — Channel */}
       <section className="bg-white rounded-xl border border-slate-200 p-5">
         <h3 className="text-xs font-bold text-slate-400 uppercase tracking-wide mb-3">1 · Channel</h3>
         <div className="flex gap-3">
-          <ChannelButton value="whatsapp" icon={<MessageSquare className="w-5 h-5" />} label="WhatsApp" sub="Uses an approved template" />
+          {WA_TOOLS && <ChannelButton value="whatsapp" icon={<MessageSquare className="w-5 h-5" />} label="WhatsApp" sub="Uses an approved template" />}
           <ChannelButton value="email" icon={<Mail className="w-5 h-5" />} label="Email" sub="Subject + message" />
         </div>
       </section>
@@ -592,10 +595,12 @@ export default function BroadcastTab() {
         </div>
       )}
 
-      {/* Event-triggered WhatsApp automations */}
-      <div className="pt-2 border-t border-slate-200 mt-2">
-        <WhatsAppAutomationsPanel />
-      </div>
+      {/* Event-triggered WhatsApp automations: Mindbird's API rules do this now (hidden, see wa-tools.ts). */}
+      {WA_TOOLS && (
+        <div className="pt-2 border-t border-slate-200 mt-2">
+          <WhatsAppAutomationsPanel />
+        </div>
+      )}
     </div>
   );
 }

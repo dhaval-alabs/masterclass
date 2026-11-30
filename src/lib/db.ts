@@ -1,4 +1,5 @@
 import { cleanCreatives, type SessionCreatives, type CreativesSync } from './mindbird';
+import type { ArchiveSummary, ClickIdRow, RegRow } from './archive';
 import { getServiceClient } from './supabase';
 import { classifyWaError, isRetryable, waErrorCode, WA_ERROR_LABEL, type WaErrorKind } from './wa-errors';
 import { waDayStart, effectiveDailyLimit } from './wa-limits';
@@ -482,7 +483,7 @@ function mapSettings(row: SettingsRow): SpeakerSettings {
   };
 }
 
-function mapRegistration(row: RegistrationRow): Registration {
+export function mapRegistration(row: RegistrationRow): Registration {
   return {
     id: row.id,
     fullName: row.full_name,
@@ -855,9 +856,11 @@ export async function getLatestFbcForContact(
     ]);
     if (byEmail.error) throw byEmail.error;
     if (byPhone.error) throw byPhone.error;
-    const row = (byEmail.data?.[0] ?? byPhone.data?.[0]) as
+    let row = (byEmail.data?.[0] ?? byPhone.data?.[0]) as
       | { fbc?: string | null; fbp?: string | null; fbclid?: string | null; created_at?: string | null }
       | undefined;
+    // A registration moved to Mindbird (archive.ts) leaves its click ids here for 90 days.
+    if (!row) row = await latestArchivedClickId(normEmail, normPhone, orFilter);
     if (!row) return { fbc: null, fbp: null };
     let fbc = row.fbc && String(row.fbc).trim() ? String(row.fbc) : null;
     // Rebuild a spec-valid fbc from a stored raw fbclid (older captures that
@@ -1985,6 +1988,13 @@ export interface WebinarSession {
   // WhatsApp creatives for this session (0041), and the last send to Mindbird.
   waCreatives: SessionCreatives;
   waCreativesSync: CreativesSync | null;
+  // The move to Mindbird (0043, archive.ts). archivedAt set = the rows are gone
+  // from this site and archiveSummary holds what the session had.
+  archiveState: 'running' | 'done' | 'failed' | null;
+  archivedAt: string | null;
+  archivedCount: number | null;
+  archiveSummary: ArchiveSummary | null;
+  archiveError: string | null;
 }
 
 type WebinarSessionRow = {
@@ -2012,6 +2022,11 @@ type WebinarSessionRow = {
   attendees_count: number;
   wa_creatives?: unknown;
   wa_creatives_sync?: CreativesSync | null;
+  archive_state?: 'running' | 'done' | 'failed' | null;
+  archived_at?: string | null;
+  archived_count?: number | null;
+  archive_summary?: ArchiveSummary | null;
+  archive_error?: string | null;
 };
 
 function mapSession(row: WebinarSessionRow): WebinarSession {
@@ -2040,6 +2055,11 @@ function mapSession(row: WebinarSessionRow): WebinarSession {
     attendeesCount: row.attendees_count ?? 0,
     waCreatives: cleanCreatives(row.wa_creatives),
     waCreativesSync: row.wa_creatives_sync ?? null,
+    archiveState: row.archive_state ?? null,
+    archivedAt: row.archived_at ?? null,
+    archivedCount: row.archived_count ?? null,
+    archiveSummary: row.archive_summary ?? null,
+    archiveError: row.archive_error ?? null,
   };
 }
 
@@ -4773,4 +4793,123 @@ export async function getWhatsAppDailySentCount(): Promise<number> {
     .order('id', { ascending: true }));
   const uniq = new Set(data.map(r => phoneKey(r.phone)));
   return uniq.size;
+}
+
+
+// ── Moving a finished session to Mindbird (archive.ts, 0043) ─────────────────
+
+/** Click ids kept from moved registrations; never throws (the table may predate 0043). */
+async function latestArchivedClickId(email: string, phone: string, orFilter: string) {
+  try {
+    const supabase = client();
+    const sel = 'fbc, fbp, fbclid, created_at';
+    const [byEmail, byPhone] = await Promise.all([
+      email ? supabase.from('contact_click_ids').select(sel).eq('email', email).or(orFilter).order('created_at', { ascending: false }).limit(1) : Promise.resolve({ data: null }),
+      phone ? supabase.from('contact_click_ids').select(sel).eq('phone', phone).or(orFilter).order('created_at', { ascending: false }).limit(1) : Promise.resolve({ data: null }),
+    ]);
+    return ((byEmail.data?.[0] ?? byPhone.data?.[0]) ?? undefined) as
+      | { fbc?: string | null; fbp?: string | null; fbclid?: string | null; created_at?: string | null }
+      | undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Every column of every registration of the session, as stored. */
+export async function getRegistrationRowsForSession(sessionId: string): Promise<RegRow[]> {
+  return fetchAllRows<RegRow>(() => client().from('registrations').select('*').eq('session_id', sessionId).order('id', { ascending: true }));
+}
+
+export async function countRegistrationsForSession(sessionId: string): Promise<number> {
+  const { count, error } = await client().from('registrations').select('id', { count: 'exact', head: true }).eq('session_id', sessionId);
+  if (error) throw error;
+  return count ?? 0;
+}
+
+/** Deletes exactly these ids, and only within the session. Returns how many went. */
+export async function deleteRegistrationsByIds(sessionId: string, ids: string[]): Promise<number> {
+  if (!ids.length) return 0;
+  const { data, error } = await client().from('registrations').delete().eq('session_id', sessionId).in('id', ids).select('id');
+  if (error) throw error;
+  return (data ?? []).length;
+}
+
+/**
+ * Marks the session as being moved. True only for the one caller that made the
+ * change: a session already moved, or being moved (started in the last 30
+ * minutes), is not claimed again. A stuck run older than that can be retried.
+ */
+export async function claimSessionArchive(sessionId: string): Promise<boolean> {
+  const now = new Date();
+  const stale = new Date(now.getTime() - 30 * 60_000).toISOString();
+  const { data, error } = await client().from('webinar_sessions')
+    .update({ archive_state: 'running', archive_started_at: now.toISOString(), archive_error: null })
+    .eq('id', sessionId).is('archived_at', null)
+    .or(`archive_state.is.null,archive_state.eq.failed,archive_started_at.lt.${stale}`)
+    .select('id');
+  if (error) throw error;
+  return (data ?? []).length === 1;
+}
+
+export async function releaseSessionArchive(
+  sessionId: string,
+  outcome: { ok: true; count: number; summary: ArchiveSummary } | { ok: false; error: string },
+): Promise<void> {
+  const patch = outcome.ok
+    ? { archive_state: 'done', archived_at: new Date().toISOString(), archived_count: outcome.count, archive_summary: outcome.summary, archive_error: null,
+        registrations_count: outcome.summary.total, attendees_count: outcome.summary.attended }
+    : { archive_state: 'failed', archive_error: outcome.error.slice(0, 500) };
+  const { error } = await client().from('webinar_sessions').update(patch).eq('id', sessionId);
+  if (error) throw error;
+}
+
+/** What the session held, kept on its row before the first delete; never replaced afterwards. */
+export async function saveArchiveSummary(sessionId: string, summary: ArchiveSummary): Promise<void> {
+  const { error } = await client().from('webinar_sessions')
+    .update({ archive_summary: summary, archived_count: summary.total, registrations_count: summary.total, attendees_count: summary.attended })
+    .eq('id', sessionId).is('archive_summary', null);
+  if (error) throw error;
+}
+
+export async function saveContactClickIds(rows: ClickIdRow[]): Promise<void> {
+  for (let i = 0; i < rows.length; i += 500) {
+    const { error } = await client().from('contact_click_ids').insert(rows.slice(i, i + 500));
+    if (error) throw error;
+  }
+}
+
+/** Click ids older than `days` are no longer useful to Meta. Returns how many went. */
+export async function purgeOldClickIds(days: number): Promise<number> {
+  const cutoff = new Date(Date.now() - days * 864e5).toISOString();
+  const { data, error } = await client().from('contact_click_ids').delete().lt('created_at', cutoff).select('id');
+  if (error) throw error;
+  return (data ?? []).length;
+}
+
+/**
+ * Has Zoom attendance been synced for this session? Read from the
+ * registrations (attendance_synced_at), because attendance_sync_runs has no
+ * session on its older runs (all 25 as of 30 Nov 2026).
+ */
+export async function attendanceSyncedForSession(sessionId: string): Promise<boolean> {
+  const { count, error } = await client().from('registrations').select('id', { count: 'exact', head: true }).eq('session_id', sessionId).not('attendance_synced_at', 'is', null);
+  if (error) throw error;
+  if ((count ?? 0) > 0) return true;
+  const runs = await client().from('attendance_sync_runs').select('id', { count: 'exact', head: true }).eq('session_id', sessionId);
+  return (runs.count ?? 0) > 0;
+}
+
+/** The daily automatic move: off unless an admin switched it on. Off if the column is missing. */
+export async function getAutoArchive(): Promise<boolean> {
+  const { data, error } = await client().from('settings').select('auto_archive_sessions').limit(1).maybeSingle();
+  if (error) return false;
+  return (data as { auto_archive_sessions?: boolean } | null)?.auto_archive_sessions === true;
+}
+
+export async function setAutoArchive(on: boolean): Promise<void> {
+  const { data, error: e1 } = await client().from('settings').select('id').limit(1).maybeSingle();
+  if (e1) throw e1;
+  if (!data) throw new Error('No settings row.');
+  const { error } = await client().from('settings').update({ auto_archive_sessions: on }).eq('id', (data as { id: string }).id);
+  if (error) throw error;
 }

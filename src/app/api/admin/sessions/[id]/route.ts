@@ -69,6 +69,11 @@ export async function PATCH(
     const before = (await getWebinarSessionById(id).catch(() => null)) as WebinarSession | null;
     const ip = requestIp(request);
 
+    // Its registrations are in Mindbird now (archive.ts): new sign-ups to it
+    // would never be moved. Create a new session (Reuse) instead.
+    if (action === 'activate' && (before?.archivedAt || before?.archiveState)) {
+      return NextResponse.json({ error: 'This session has been moved to Mindbird and cannot be re-activated. Use Reuse to start a new session from it.' }, { status: 409 });
+    }
     if (action === 'activate') {
       const session = await activateWebinarSession(id);
       logSessionAudit({ sessionId: id, adminEmail: admin.sub, action: 'activate', before, after: session, ip });
@@ -127,6 +132,11 @@ export async function DELETE(
     // Don't let the live cohort be deleted out from under the LP.
     if (session.status === 'active') {
       return NextResponse.json({ error: 'End this session before deleting it.' }, { status: 409 });
+    }
+    // Its registrations live in Mindbird under this session's id and code; the
+    // row (and its summary) is what names them.
+    if (session.archivedAt || session.archiveState) {
+      return NextResponse.json({ error: 'This session has been moved to Mindbird. It is kept so its history there stays labelled.' }, { status: 409 });
     }
 
     await deleteWebinarSession(id);

@@ -1,9 +1,10 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Loader2, Plus, X, Check, Square, Power, Copy, Trash2, ShieldCheck, ShieldOff, ImageIcon } from "lucide-react";
+import { Loader2, Plus, X, Check, Square, Power, Copy, Trash2, ShieldCheck, ShieldOff, ImageIcon, ArchiveRestore } from "lucide-react";
 import { fromIstPicker } from "@/lib/ist";
 import SessionCreativesModal from "./SessionCreativesModal";
+import SessionArchiveModal, { type ArchiveSummaryView } from "./SessionArchiveModal";
 
 type SessionStatus = "upcoming" | "active" | "completed";
 
@@ -60,6 +61,12 @@ type WebinarSession = {
   endedAt: string | null;
   registrationsCount: number;
   attendeesCount: number;
+  // Moved to Mindbird (0043): the registrations are no longer on this site.
+  archiveState?: "running" | "done" | "failed" | null;
+  archivedAt?: string | null;
+  archivedCount?: number | null;
+  archiveSummary?: ArchiveSummaryView | null;
+  archiveError?: string | null;
 };
 
 function formatDate(iso: string | null): string {
@@ -100,6 +107,9 @@ export default function SessionsTab() {
   const [pendingId, setPendingId] = useState<string | null>(null);
   // The session whose WhatsApp creatives are open.
   const [creativesFor, setCreativesFor] = useState<WebinarSession | null>(null);
+  const [archiveFor, setArchiveFor] = useState<WebinarSession | null>(null);
+  // The daily automatic move (null = not loaded, or migration 0043 not applied).
+  const [autoArchive, setAutoArchive] = useState<boolean | null>(null);
 
   // Create form
   const [showCreate, setShowCreate] = useState(false);
@@ -125,7 +135,18 @@ export default function SessionsTab() {
 
   useEffect(() => {
     load();
+    fetch("/api/admin/sessions/auto-archive", { cache: "no-store" }).then(r => (r.ok ? r.json() : null)).then(d => setAutoArchive(typeof d?.on === "boolean" ? d.on : null)).catch(() => setAutoArchive(null));
   }, []);
+
+  async function toggleAutoArchive() {
+    if (autoArchive === null) return;
+    const next = !autoArchive;
+    if (next && !confirm("Switch on the automatic move?\n\nEvery night, each finished masterclass that ran at least 14 days ago (with Zoom attendance synced) moves to Mindbird: every registration is copied, checked one by one, and only then removed from this site.")) return;
+    const res = await fetch("/api/admin/sessions/auto-archive", { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ on: next }) });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok) { setError(body.error || `HTTP ${res.status}`); return; }
+    setAutoArchive(next);
+  }
 
   async function handleCreate(e: React.FormEvent) {
     e.preventDefault();
@@ -275,6 +296,22 @@ export default function SessionsTab() {
         powers the live LP; registrations are scoped to it. End a session before activating the next one.
       </p>
 
+      {/* Finished masterclasses move to Mindbird (archive.ts): their registrations live there, not on this site. */}
+      <div className="bg-white border border-slate-200 rounded-xl px-4 py-3 mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="text-sm text-slate-600 min-w-0">
+          <span className="font-semibold text-[#003368]">Move finished masterclasses to Mindbird</span>
+          <span className="block text-xs text-slate-500">14 days after a masterclass runs, its registrations are copied to Mindbird, checked one by one, then removed from this site. Its numbers stay here.</span>
+        </div>
+        {autoArchive === null ? (
+          <span className="text-xs text-slate-400">Needs migration 0043</span>
+        ) : (
+          <button onClick={toggleAutoArchive} role="switch" aria-checked={autoArchive}
+            className={`text-xs font-semibold px-3 py-1.5 rounded-lg border ${autoArchive ? "border-[#00875A] text-[#00875A] bg-[#00DF83]/10" : "border-slate-300 text-slate-600 hover:bg-slate-50"}`}>
+            Automatic: {autoArchive ? "On" : "Off"}
+          </button>
+        )}
+      </div>
+
       {error && (
         <div className="bg-red-50 border border-red-200 text-red-700 text-sm rounded-lg p-3 mb-4">
           {error}
@@ -324,7 +361,18 @@ export default function SessionsTab() {
                         <div className="text-slate-400">{s.timeLabel || ""}</div>
                       </td>
                       <td className="px-5 py-3 text-slate-500 text-xs font-mono">{s.zoomWebinarId || "—"}</td>
-                      <td className="px-5 py-3"><StatusPill status={s.status} /></td>
+                      <td className="px-5 py-3">
+                        <StatusPill status={s.status} />
+                        {s.archivedAt && (
+                          <div className="text-[10px] text-slate-500 mt-1" title="Its registrations are in Mindbird, with each person's history.">
+                            In Mindbird · {(s.archivedCount ?? 0).toLocaleString("en-IN")} registrations · {formatDate(s.archivedAt)}
+                          </div>
+                        )}
+                        {!s.archivedAt && s.archiveState === "failed" && (
+                          <div className="text-[10px] text-red-600 mt-1 max-w-[220px]" title={s.archiveError ?? ""}>Move to Mindbird stopped, nothing removed. Try again.</div>
+                        )}
+                        {!s.archivedAt && s.archiveState === "running" && <div className="text-[10px] text-amber-700 mt-1">Moving to Mindbird…</div>}
+                      </td>
                       <td className="px-5 py-3">
                         <div className="flex items-center justify-end gap-2">
                           <button
@@ -368,7 +416,17 @@ export default function SessionsTab() {
                               <Power className="w-3.5 h-3.5" /> Activate
                             </button>
                           )}
-                          {s.status === "completed" && (
+                          {s.status === "completed" && !s.archivedAt && (
+                            <button
+                              disabled={busy}
+                              onClick={() => setArchiveFor(s)}
+                              className="text-xs font-semibold text-[#003368] hover:bg-[#003368]/10 px-2 py-1 rounded flex items-center gap-1 disabled:opacity-40"
+                              title="Copy this masterclass's registrations to Mindbird, check every one, then remove them from this site. Shows what would happen first."
+                            >
+                              <ArchiveRestore className="w-3.5 h-3.5" /> Move to Mindbird
+                            </button>
+                          )}
+                          {s.status === "completed" && !s.archivedAt && (
                             <button
                               disabled={busy}
                               onClick={() => handleAction(s.id, "activate")}
@@ -387,7 +445,7 @@ export default function SessionsTab() {
                               <Square className="w-3.5 h-3.5" /> End
                             </button>
                           )}
-                          {s.status !== "active" && (
+                          {s.status !== "active" && !s.archivedAt && (
                             <button
                               disabled={busy}
                               onClick={() => handleDelete(s)}
@@ -409,6 +467,7 @@ export default function SessionsTab() {
       </div>
 
       {creativesFor && <SessionCreativesModal session={creativesFor} onClose={() => setCreativesFor(null)} />}
+      {archiveFor && <SessionArchiveModal session={archiveFor} onClose={moved => { setArchiveFor(null); if (moved) load(); }} />}
 
       {/* Create modal */}
       {showCreate && (

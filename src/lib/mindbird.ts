@@ -140,8 +140,9 @@ async function post(path: string, body: unknown, timeoutMs: number): Promise<{ o
 }
 
 /** Up to 1,000 contacts per call (Mindbird's cap). skipAutomations = an import. */
-export function pushMasterclassLeads(rows: McContactRow[], opts: { skipAutomations?: boolean; timeoutMs?: number } = {}) {
-  return post("/api/contacts", { contacts: rows, overwriteAttributes: true, ...(opts.skipAutomations ? { skipAutomations: true } : {}) }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
+export function pushMasterclassLeads(rows: McContactRow[], opts: { skipAutomations?: boolean; overwriteAttributes?: boolean; timeoutMs?: number } = {}) {
+  // overwriteAttributes false = fill empty details only (an old session's row must not replace newer ones).
+  return post("/api/contacts", { contacts: rows, overwriteAttributes: opts.overwriteAttributes ?? true, ...(opts.skipAutomations ? { skipAutomations: true } : {}) }, opts.timeoutMs ?? DEFAULT_TIMEOUT_MS);
 }
 
 export function sendMindbirdEvent(event: McEvent, row: McContactRow, opts: { timeoutMs?: number } = {}) {
@@ -345,4 +346,34 @@ export async function sessionCreativeStatus(sessionId: string): Promise<{ ok: bo
   if (!r.ok) return { ok: false, error: r.error };
   const j = (r.json ?? {}) as { imageTemplates?: string[]; ruleTemplates?: RuleTemplate[]; round?: { items?: { template: string | null; imageUrl: string }[] } | null };
   return { ok: true, imageTemplates: j.imageTemplates ?? [], ruleTemplates: Array.isArray(j.ruleTemplates) ? j.ruleTemplates : null, held: j.round?.items ?? [] };
+}
+
+// ── Contact records: a finished session's registrations (archive.ts) ─────────
+// Mindbird's PUT /api/records answers with the SHA-256 of each record as it
+// stored it; archive.ts compares every one before anything is deleted here.
+// Needs the key's "Contact records" scope. Works whenever Mindbird is
+// configured, even with the live sync switched off.
+
+export async function putContactRecords(batch: { source: string; round: string; roundLabel: string; records: { externalId: string; phone: string; occurredAt: string | null; data: Record<string, unknown> }[] }):
+  Promise<{ ok: true; records: { externalId: string; sha256: string; contactFound: boolean }[] } | { ok: false; error: string }> {
+  if (!mindbirdConfigured()) return { ok: false, error: "Mindbird is not configured (MINDBIRD_API_URL / MINDBIRD_API_KEY)." };
+  const r = await call("PUT", "/api/records", batch, 45_000);
+  if (!r.ok) return { ok: false, error: r.error ?? `HTTP ${r.status}` };
+  const records = (r.json as { records?: unknown } | null)?.records;
+  if (!Array.isArray(records)) return { ok: false, error: "Mindbird's answer had no records." };
+  return {
+    ok: true,
+    records: records.map(x => {
+      const o = (x ?? {}) as Record<string, unknown>;
+      return { externalId: String(o.externalId ?? ""), sha256: String(o.sha256 ?? ""), contactFound: o.contactFound === true };
+    }),
+  };
+}
+
+export async function countContactRecords(source: string, round: string): Promise<{ ok: true; count: number } | { ok: false; error: string }> {
+  if (!mindbirdConfigured()) return { ok: false, error: "Mindbird is not configured (MINDBIRD_API_URL / MINDBIRD_API_KEY)." };
+  const r = await call("GET", `/api/records?source=${encodeURIComponent(source)}&round=${encodeURIComponent(round)}`, undefined, 15_000);
+  if (!r.ok) return { ok: false, error: r.error ?? `HTTP ${r.status}` };
+  const count = (r.json as { count?: unknown } | null)?.count;
+  return typeof count === "number" && Number.isFinite(count) ? { ok: true, count } : { ok: false, error: "Mindbird's answer had no count." };
 }

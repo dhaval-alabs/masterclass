@@ -10,6 +10,7 @@ import EmailTab from "./EmailTab";
 import WhatsAppTab from "./WhatsAppTab";
 import AnalyticsTab from "./AnalyticsTab";
 import BroadcastTab from "./BroadcastTab";
+import { WA_TOOLS } from "@/lib/wa-tools";
 import SpeakerSubmissionsTab from "./SpeakerSubmissionsTab";
 import { fromIstPicker, toIstPickerValue, formatIst } from "@/lib/ist";
 import { uploadAdminFile } from "@/lib/admin-upload";
@@ -832,7 +833,7 @@ export default function AdminPortal() {
         </div>
 
         <nav className="flex-1 overflow-y-auto py-3 px-2 space-y-0.5">
-          {NAV_ITEMS.map(tab => (
+          {NAV_ITEMS.filter(t => t.key !== 'whatsapp' || WA_TOOLS).map(tab => (
             <button
               key={tab.key}
               onClick={() => setActiveTab(tab.key)}
@@ -2109,7 +2110,7 @@ export default function AdminPortal() {
 
           {/* Email Tab */}
           {activeTab === "email" && <EmailTab />}
-          {activeTab === "whatsapp" && <WhatsAppTab />}
+          {activeTab === "whatsapp" && WA_TOOLS && <WhatsAppTab />}
           {activeTab === "broadcast" && <BroadcastTab />}
           {activeTab === "analytics" && <AnalyticsTab />}
 

@@ -11,6 +11,42 @@ function adminColumns(reg: Registration): Pick<McLead, 'leadScore' | 'verifiedAt
     waStatus: reg.whatsappStatus === 'pending' ? null : reg.whatsappStatus ?? null };
 }
 
+/** The registration as Mindbird's contact sees it. */
+function leadFrom(reg: Registration, opts: { utm?: McLead['utm']; joinUrl?: string | null } = {}): McLead {
+  return {
+    phone: reg.phone,
+    fullName: reg.fullName,
+    email: reg.email,
+    city: reg.city,
+    currentStatus: reg.currentStatus ?? null,
+    verified: reg.status === 'Verified',
+    attended: reg.attended ?? null,
+    registeredAt: reg.createdAt,
+    joinUrl: opts.joinUrl || reg.zoomJoinUrl || null,
+    utm: opts.utm,
+    consent: reg.waConsent && reg.waConsentText ? { at: reg.waConsentAt ?? reg.createdAt, text: reg.waConsentText } : null,
+    ...adminColumns(reg),
+  };
+}
+
+/**
+ * People of a finished session that Mindbird has no contact for (archive.ts):
+ * added as an import, so no automation fires. Never used for people Mindbird
+ * already has, whose details may be from a newer session.
+ */
+export async function addMissingContacts(regs: Registration[], session: WebinarSession): Promise<{ ok: boolean; error?: string }> {
+  const mc = { id: session.id, code: session.code, title: session.title, dateLabel: session.dateLabel, datetimeUtc: session.datetimeUtc };
+  // A finished session's join link is dead: never sent.
+  const rows = regs.map(r => buildContactRow({ ...leadFrom(r), joinUrl: null }, mc)).filter(r => r.phone.length >= 10);
+  for (let i = 0; i < rows.length; i += 1000) {
+    // Mindbird may still know the person under another spelling of the number:
+    // then these old details only fill gaps, never replace newer ones.
+    const res = await pushMasterclassLeads(rows.slice(i, i + 1000), { skipAutomations: true, overwriteAttributes: false, timeoutMs: 30_000 });
+    if (!res.ok) return { ok: false, error: res.error ?? `HTTP ${res.status}` };
+  }
+  return { ok: true };
+}
+
 export async function syncRegistration(
   reg: Registration,
   opts: { event?: McEvent; utm?: McLead['utm']; joinUrl?: string | null; session?: WebinarSession | null } = {},
@@ -24,20 +60,7 @@ export async function syncRegistration(
     const mc = { id: session.id, code: session.code, title: session.title, dateLabel: session.dateLabel, datetimeUtc: session.datetimeUtc };
     let event = opts.event;
     if ((event === 'mc_attended' || event === 'mc_no_show') && !attendanceEventAllowed(mc)) event = undefined;
-    await syncLead({
-      phone: reg.phone,
-      fullName: reg.fullName,
-      email: reg.email,
-      city: reg.city,
-      currentStatus: reg.currentStatus ?? null,
-      verified: reg.status === 'Verified',
-      attended: reg.attended ?? null,
-      registeredAt: reg.createdAt,
-      joinUrl: opts.joinUrl || reg.zoomJoinUrl || null,
-      utm: opts.utm,
-      consent: reg.waConsent && reg.waConsentText ? { at: reg.waConsentAt ?? reg.createdAt, text: reg.waConsentText } : null,
-      ...adminColumns(reg),
-    }, mc, event);
+    await syncLead(leadFrom(reg, opts), mc, event);
   } catch (err) {
     console.error('[mindbird] syncRegistration failed:', err);
   }
