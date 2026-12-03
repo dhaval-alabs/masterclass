@@ -11,13 +11,14 @@ import { NextResponse } from 'next/server';
 import { cookies } from 'next/headers';
 import { listWhatsAppAutomations, listEmailAutomations, getActiveWebinarSession } from '@/lib/db';
 import { verifyAdminSession } from '@/lib/auth';
+import { showWhatsAppTools } from '@/lib/wa-tools';
+import { requiredWhatsApp, REQUIRED_EMAIL, MINDBIRD_SENDS_WHATSAPP_NOTE } from '@/lib/automation-health';
 
 export const dynamic = 'force-dynamic';
 
-// Which automations we consider ESSENTIAL for a live session. Reminder points
-// are essential too — email alone reaches ~2% of registrants.
-const REQUIRED_WHATSAPP = ['unverified', 'verified', 'reminder_t3d', 'reminder_t1d', 'reminder_t1h'] as const;
-const REQUIRED_EMAIL = ['unverified', 'verified'] as const;
+// Which automations we consider ESSENTIAL for a live session (automation-health.ts).
+// While the site's WhatsApp tools are hidden, Mindbird sends every WhatsApp
+// message, so none of the site's own WhatsApp automations is required.
 
 const LABELS: Record<string, string> = {
   unverified:   'OTP not completed — nudge',
@@ -35,6 +36,8 @@ export async function GET() {
   if (!session) return new NextResponse('Unauthorized', { status: 401 });
 
   try {
+    const siteSendsWhatsApp = showWhatsAppTools();
+    const REQUIRED_WHATSAPP = requiredWhatsApp(showWhatsAppTools());
     const [wa, em, active] = await Promise.all([
       listWhatsAppAutomations(),
       listEmailAutomations(),
@@ -45,7 +48,7 @@ export async function GET() {
       trigger,
       label: LABELS[trigger] ?? trigger,
       configured: !!c,
-      required: (REQUIRED_WHATSAPP as readonly string[]).includes(trigger),
+      required: REQUIRED_WHATSAPP.includes(trigger),
       templateName: c?.templateName ?? null,
       // Reminder timing comes from the session, so a delay here is meaningless.
       delay: c && !trigger.startsWith('reminder_') ? `${c.delayValue} ${c.delayUnit}` : null,
@@ -65,8 +68,8 @@ export async function GET() {
       ...email.filter((r) => r.required && !r.configured).map((r) => `Email: ${r.label}`),
     ];
 
-    const warnings: string[] = [];
-    if (whatsapp.every((r) => !r.configured) && email.every((r) => !r.configured)) {
+    const warnings: string[] = siteSendsWhatsApp ? [] : [MINDBIRD_SENDS_WHATSAPP_NOTE];
+    if (siteSendsWhatsApp && whatsapp.every((r) => !r.configured) && email.every((r) => !r.configured)) {
       warnings.push('No automation is enabled on either channel — no registrant is receiving anything automatically.');
     }
     if (active && missing.length) {

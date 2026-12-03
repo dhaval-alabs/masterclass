@@ -877,7 +877,9 @@ export default function AdminPortal() {
                     Missing: {autoHealth.missing.join(' · ')}
                   </p>
                   <p className="text-amber-800">
-                    Set these up in the WhatsApp and Emails tabs. Reminder timing comes from the session, so their delay fields are ignored.
+                    {WA_TOOLS
+                      ? 'Set these up in the WhatsApp and Emails tabs. Reminder timing comes from the session, so their delay fields are ignored.'
+                      : 'Set these up in the Emails tab.'}
                   </p>
                 </div>
               </div>
