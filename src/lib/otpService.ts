@@ -1,15 +1,19 @@
-// Thin client for the shared WABA OTP microservice (wa-broadcaster, exposed at
-// waba.analytixlabs.co.in). That service GENERATES, DELIVERS (Meta WhatsApp
-// AUTHENTICATION template) and VERIFIES the code — we never see the code or
-// hold an HMAC anymore. Auth is a shared secret sent as `x-otp-secret`.
+// Thin client for the OTP service on the Mindbird portal (app.mindbird.ai).
+// That service GENERATES, DELIVERS (Meta WhatsApp AUTHENTICATION template) and
+// VERIFIES the code — we never see the code or hold an HMAC anymore. Auth is
+// sent as `x-otp-secret`: either the portal's shared secret or an OTP key
+// created on Mindbird's OTP screen (both are accepted there).
+//
+// The old address, waba.analytixlabs.co.in, serves an old build that stopped
+// sending on 9 Dec 2026, so it is no longer the default.
 //
 // Env:
-//   OTP_API_SECRET    (required)  — same value configured on the portal
-//   OTP_API_BASE_URL  (optional)  — defaults to https://waba.analytixlabs.co.in
+//   OTP_API_SECRET    (required)  — the shared secret or an OTP key; never in code
+//   OTP_API_BASE_URL  (optional)  — defaults to https://app.mindbird.ai
 //   OTP_AREA          (optional)  — routing area / number. Defaults to "PPC"
 //                                   (see below); set this to override.
 
-const BASE_URL = (process.env.OTP_API_BASE_URL || 'https://waba.analytixlabs.co.in').replace(/\/+$/, '');
+const BASE_URL = (process.env.OTP_API_BASE_URL || 'https://app.mindbird.ai').replace(/\/+$/, '');
 // The WABA service's DEFAULT number (used when "area" is omitted) is the
 // "Organic" channel — confirmed via Meta Graph API on 15 Sep 2026 to be
 // BANNED (quality_rating RED, status BANNED). It accepts the send API call
