@@ -986,7 +986,7 @@ export default function AdminPortal() {
                     onClick={() => handleSyncAttendance(false)}
                     disabled={isSyncingAttendance}
                     className="text-sm bg-[#003368] hover:bg-[#002244] text-white font-semibold py-2 px-4 rounded-lg flex items-center gap-2 disabled:opacity-60"
-                    title="Pulls attendees from Zoom Reports API and fires Meta CAPI + LSQ updates. Run ~30 min after webinar ends. Safe to re-run."
+                    title="Pulls attendees from Zoom Reports API and fires Meta CAPI + LSQ updates. This also runs by itself 90 minutes after each session ends. Safe to re-run."
                   >
                     {isSyncingAttendance ? (
                       <><Loader2 className="w-4 h-4 animate-spin" /> Syncing…</>

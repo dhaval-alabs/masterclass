@@ -2554,6 +2554,8 @@ export async function updateRegistrationAttendance(patch: AttendanceUpdate): Pro
 export type AttendanceSyncRun = {
   ranAt: string;
   ranBy: string | null;
+  /** The session synced. Recorded since 13 Dec 2026; earlier runs have none. */
+  sessionId?: string | null;
   webinarId: string | null;
   attendeesTotal: number;
   newlyMarked: number;
@@ -2568,6 +2570,7 @@ export async function recordAttendanceSyncRun(run: AttendanceSyncRun): Promise<v
     .insert({
       ran_at: run.ranAt,
       ran_by: run.ranBy,
+      session_id: run.sessionId ?? null,
       webinar_id: run.webinarId,
       attendees_total: run.attendeesTotal,
       newly_marked: run.newlyMarked,
@@ -2580,6 +2583,21 @@ export async function recordAttendanceSyncRun(run: AttendanceSyncRun): Promise<v
     // registrations. Just log.
     console.error('[db.recordAttendanceSyncRun]', error);
   }
+}
+
+/**
+ * Did any run (the button or the automatic one) get attendees from Zoom for
+ * this session at or after `sinceIso` (the session's end)? Only runs that
+ * record their session count, which every run does from 13 Dec 2026.
+ */
+export async function attendanceFetchedSince(sessionId: string, sinceIso: string): Promise<boolean> {
+  const { data, error } = await client()
+    .from('attendance_sync_runs')
+    .select('id')
+    .eq('session_id', sessionId).gt('attendees_total', 0).gte('ran_at', sinceIso)
+    .limit(1);
+  if (error) throw error;
+  return (data ?? []).length > 0;
 }
 
 // ── Duplicate cleanup ──────────────────────────────────────────────────────

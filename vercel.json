@@ -17,6 +17,10 @@
       "schedule": "*/15 * * * *"
     },
     {
+      "path": "/api/cron/sync-attendance",
+      "schedule": "*/15 * * * *"
+    },
+    {
       "path": "/api/cron/archive-sessions",
       "schedule": "0 21 * * *"
     }

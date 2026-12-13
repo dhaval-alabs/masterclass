@@ -51,7 +51,7 @@ function templateNeedsHeaderImage(t: WaTemplateLite | undefined): boolean {
 const META: Record<Trigger, { title: string; desc: string; showDelay: boolean }> = {
   unverified: { title: "Didn't verify OTP → nudge", desc: "Sent to people who filled the form but didn't complete OTP. Auto-skipped if they verify before it fires.", showDelay: true },
   verified:   { title: "Verified → welcome", desc: "Sent right after someone completes OTP (use 0 minutes for immediate).", showDelay: true },
-  noshow:     { title: "No-show → follow-up", desc: "Sent to registrants who didn't attend — fires when you run “Sync Attendance from Zoom”.", showDelay: true },
+  noshow:     { title: "No-show → follow-up", desc: "Sent to registrants who didn't attend — fires when attendance is fetched from Zoom (automatically 90 minutes after the session ends, or by “Sync Attendance from Zoom”).", showDelay: true },
   // Clock-driven: the send time comes from the session's start, so there is no
   // delay to configure. Showing a delay box here would imply otherwise.
   reminder_t3d: { title: "Reminder · 3 days before", desc: "Sent 3 days before the session starts. Timing comes from the session — no delay to set.", showDelay: false },

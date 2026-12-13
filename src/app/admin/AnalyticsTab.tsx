@@ -312,7 +312,7 @@ export default function AnalyticsTab() {
               {funnel.notRemindedAttendRate > 0 && <> — vs <span className="font-bold">{funnel.notRemindedAttendRate}%</span> of those we couldn&apos;t reach. Reminders {funnel.remindedAttendRate >= funnel.notRemindedAttendRate ? "lifted" : "did not lift"} attendance.</>}
             </div>
           ) : (
-            <p className="mt-3 text-[11px] text-amber-600">Attendance shows after you run “Sync Attendance from Zoom” on the Registrations tab.</p>
+            <p className="mt-3 text-[11px] text-amber-600">Attendance is fetched from Zoom automatically 90 minutes after the session ends, or when you run “Sync Attendance from Zoom” on the Registrations tab.</p>
           )}
           {funnel.avgWatchMin > 0 && (
             <div className="mt-4 pt-4 border-t border-slate-100">
