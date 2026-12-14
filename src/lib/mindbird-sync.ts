@@ -2,7 +2,10 @@
 // every caller sends the same complete picture: the routes only say which
 // registration changed and, when it matters, which event Mindbird should act on.
 import { getActiveWebinarSession, getAllRegistrationsForSession, getRegistrationById, getWebinarSessionById, type Registration, type WebinarSession } from './db';
-import { attendanceEventAllowed, buildContactRow, mindbirdEnabled, pushMasterclassLeads, retimeSessionMessages, sendMindbirdEvent, syncLead, type McEvent, type McLead } from './mindbird';
+import { attendanceEventAllowed, attendanceEvents, buildContactRow, mindbirdEnabled, pushMasterclassLeads, retimeSessionMessages, sendMindbirdEvent, syncLead, type McEvent, type McLead } from './mindbird';
+import { eachLimited } from './pool';
+
+const EVENT_CONCURRENCY = 4;
 
 /** The admin table's other columns (lead score, verified at, Zoom, duration, WhatsApp). */
 function adminColumns(reg: Registration): Pick<McLead, 'leadScore' | 'verifiedAt' | 'zoomRegistered' | 'attendMinutes' | 'waStatus'> {
@@ -104,12 +107,16 @@ export async function syncAttendanceBulk(regs: Registration[], session: WebinarS
       if (!r.ok) console.error(`[mindbird] attendance push failed (${r.status ?? 'no response'}): ${r.error ?? ''}`);
     }
     if (!attendanceEventAllowed(mc)) return;
-    for (const row of rows) {
-      const ev = row.attributes.mc_attended === 'yes' ? 'mc_attended' : row.attributes.mc_attended === 'no' ? 'mc_no_show' : null;
-      if (!ev) continue;
-      const r = await sendMindbirdEvent(ev, row);
-      if (!r.ok) console.error(`[mindbird] ${ev} failed for ${row.phone} (${r.status ?? 'no response'}): ${r.error ?? ''}`);
-    }
+    // Several at a time, attended people first: one by one, W014's 457 events
+    // could not fit in what was left of the function's 300 seconds and none
+    // was sent (attendance-speed.test.ts). 4 at once stays well under
+    // Mindbird's 600 calls a minute per key.
+    let failed = 0;
+    await eachLimited(attendanceEvents(rows), EVENT_CONCURRENCY, async ({ event, row }) => {
+      const r = await sendMindbirdEvent(event, row);
+      if (!r.ok) { failed++; console.error(`[mindbird] ${event} failed (${r.status ?? 'no response'}): ${r.error ?? ''}`); }
+    });
+    if (failed) console.error(`[mindbird] ${failed} attendance event(s) not accepted for session ${session.code}`);
   } catch (err) {
     console.error('[mindbird] syncAttendanceBulk failed:', err);
   }

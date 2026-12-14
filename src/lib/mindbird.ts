@@ -215,6 +215,18 @@ export function attendanceEventAllowed(session: McSession, now = Date.now()): bo
   return Number.isFinite(t) && t <= now && now - t <= ATTENDANCE_EVENT_DAYS * 86_400_000;
 }
 
+/**
+ * The attended / no-show event for each contact row, attended people first:
+ * theirs is the event Mindbird's thank-you rule sends a message for, so it goes
+ * out before anything else if time runs short. Rows with no attendance yet send
+ * nothing.
+ */
+export function attendanceEvents(rows: McContactRow[]): { event: McEvent; row: McContactRow }[] {
+  const attended = rows.filter((r) => r.attributes.mc_attended === "yes").map((row) => ({ event: "mc_attended" as const, row }));
+  const missed = rows.filter((r) => r.attributes.mc_attended === "no").map((row) => ({ event: "mc_no_show" as const, row }));
+  return [...attended, ...missed];
+}
+
 // ── Campaign creatives ──────────────────────────────────────────────────────
 //
 // One image per WhatsApp template with an image header, plus a default, per

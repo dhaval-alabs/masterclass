@@ -26,9 +26,12 @@ import {
 } from '@/lib/db';
 import { reportProblem } from '@/lib/attendance-schedule';
 import { syncAttendanceBulk } from '@/lib/mindbird-sync';
+import { eachLimited } from '@/lib/pool';
 
 const META_EVENT_NAME_BASE = process.env.META_ATTENDED_EVENT_NAME || 'WebinarAttended';
 const LSQ_ATTENDED_FIELD = process.env.LSQ_ATTENDED_FIELD || 'mx_Attended_Webinar';
+/** Registrations processed at once. Database, Meta and LeadSquared calls each wait on the network. */
+const ROW_CONCURRENCY = 8;
 
 type SyncRegistration = Awaited<ReturnType<typeof getVerifiedRegistrationsForAttendanceSync>>[number];
 
@@ -145,10 +148,11 @@ export async function runAttendanceSync(o: {
     // Keeping one stable, already-confirmed event name is what makes this work.
     const metaEventName = META_EVENT_NAME_BASE;
 
-    // 4. Process each registration. We update DB sequentially to keep error
-    // handling simple — the typical webinar has ≤500 attendees, so this is
-    // fine. Could parallelize if needed later.
-    for (const reg of registrations) {
+    // 4. Process each registration, ROW_CONCURRENCY at a time. One at a time,
+    // W014's 457 rows took 283 of the 300 seconds and the function was stopped
+    // before Mindbird got a single attended event (attendance-speed.test.ts).
+    // Each row's step catches its own errors, so one bad row never stops the rest.
+    await eachLimited(registrations, ROW_CONCURRENCY, async (reg) => {
       const matched = attendeesByEmail.get(reg.email.toLowerCase());
 
       if (!matched) {
@@ -164,7 +168,7 @@ export async function runAttendanceSync(o: {
             errors.push(`[no-show update ${reg.email}] ${err instanceof Error ? err.message : err}`);
           }
         }
-        continue;
+        return;
       }
 
       // Attended. Flip the row.
@@ -176,10 +180,10 @@ export async function runAttendanceSync(o: {
           attendedAt: matched.joinTime,
           attendanceDurationMin: matched.durationMin,
         });
-        if (wasNewlyMarked) { newlyMarked++; changed.push({ ...reg, attended: true }); }
+        if (wasNewlyMarked) { newlyMarked++; changed.push({ ...reg, attended: true, attendedAt: matched.joinTime, attendanceDurationMin: matched.durationMin }); }
       } catch (err) {
         errors.push(`[attended update ${reg.email}] ${err instanceof Error ? err.message : err}`);
-        continue;
+        return;
       }
 
       // 4a. Fire Meta CAPI — once per registration (idempotent), UNLESS `force`
@@ -235,7 +239,7 @@ export async function runAttendanceSync(o: {
       // the same attribute is harmless.
       const lsqOk = await lsqMarkAttended(reg.phone, matched.durationMin);
       if (lsqOk) lsqUpdated++;
-    }
+    });
 
     // 5. Audit log.
     await record(result.webinarId, errors.length ? errors.slice(0, 10).join(' | ') : null);
